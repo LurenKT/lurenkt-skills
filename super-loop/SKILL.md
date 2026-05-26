@@ -284,8 +284,76 @@ end tell
 
 ## 6. 交付后报告模板
 
+跑完 super-loop 最后给 user 一段固定结构的中文报告。模板：
+
+```
+[super-loop 交付报告]
+项目身份：{project_label} · project_id = {project_id}
+监督 prompt：{prompt_file_path}（<行数>）
+调度入口：{schedule_kind} 条目 {schedule_id}（每 <minutes> 分钟一轮）
+Terminal 监督窗口：{window_title}（反查命令：<具体命令> · 已验证可命中）
+活状态文件：{state_file_path}（已初始化）
+续派 closeout skill：{closeout_skill}
+调用 AI 自检环境：调度选 <X> / 终端选 <Y> / 反查选 <Z>（理由：<一句话>）
+多项目并发自检：5/5 通过
+同 user 名下其他 project_id 旧产物（若有）：
+  ~/.claude/super-loop/prompts/<other>.md
+  ~/.claude/super-loop/state/<other>.json
+  （由 super-loop 扫这两个目录自动列出 · 供 user 决定清理）
+下一步：等下一次调度 fire；停回路：<具体停命令>；查活状态：cat {state_file_path}
+剩余风险：<≤ 3 条>
+```
+
+所有 `<...>` 都必须实化 · 留空就是交付不完整。
+
 ## 7. 风险与回滚
+
+### 7.1 落地失败回滚
+
+§ 3 硬约束 11 已定：交付 4 件事任何一件失败 · 已落盘部分必须主动清理 · 不留半成品。清理清单：
+
+```bash
+# 删生成的 prompt
+rm -f ~/.claude/super-loop/prompts/<project_id>.md
+
+# 删 state 文件
+rm -f ~/.claude/super-loop/state/<project_id>.json
+
+# 删调度条目（按调度机制取一种）：
+# scheduled_tasks MCP:  调对应 delete tool
+# launchd:              launchctl unload + rm ~/Library/LaunchAgents/lurenkt.super-loop.<project_id>.plist
+# cron:                 crontab -l | grep -v <marker> | crontab -
+# GitHub Actions:       rm .github/workflows/super-loop-<project_id>.yml + commit + push
+
+# 改回窗口 title（macOS Terminal 例）：
+osascript -e 'tell app "Terminal" to set custom title of front window to ""'
+```
+
+清理完报告 user：「super-loop 交付失败 · 已回滚 · 失败原因 <...>」。
+
+### 7.2 已知缺口
+
+- **模板剥离业务**：本 skill 模板不夹任何项目业务语义；为 LumoThink 等已有大量约束的项目生成时 · 调用 AI 必须按需追加项目特异段（见 § 5 末段）。
+- **执行 AI 误判环境**：若调用 AI 没真自检 § 2 就硬选「scheduled_tasks MCP」但环境其实是 Codex CLI · 会落出不可执行的调度入口。调用 AI 必须把 § 2 自检结果写进 § 6 报告 · 让 user 当场看到选择理由。
+- **跨机器同 project_id**：单机靠 state 目录查重 · 跨机器允许重复（隔离粒度只到本机）。如果用户用 `sync-codex-skills-memory` 在多机间同步 · 不同机器跑同一 project_id 的回路也不会抢 · 因为 Terminal / cron 都是本机资源。
 
 ## 8. 不做事项
 
+super-loop 永远不做：
+
+- 不自己跑监督回路（每轮跑的是 super-loop 生成的产物 · 不是 super-loop 本身）。
+- 不实现 issue 闭环（续派给 `{closeout_skill}`）。
+- 不假设特定 AI 产品 / 特定终端 / 特定调度机制（§ 2 列候选 · 由调用 AI 自检自决）。
+- 不夹带任何项目业务语义。
+- 不读取 / source / 打印 / 透传 secret。
+- 不替用户决定调度频率（默认 10 分钟 · 但必须在 § 6 报告里写清值供 user 调整）。
+- 不挂后台进程、不延寿、不接管 Terminal 后续输入。
+
 ## 9. 设计文档与版本
+
+完整设计文档：[`./docs/design.md`](./docs/design.md)（本仓内）
+
+变更记录：
+
+- 2026-05-26 · v0.1 · 初版 · 由 lurenkt 设计 · 出自 `lurenkt/lurenkt-skills` 公开仓。
+- 后续重大行为变更需先在 `lurenkt/lurenkt-skills` 起 issue · 再 PR。
