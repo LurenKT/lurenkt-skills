@@ -83,7 +83,34 @@ description: 帮调用 AI 为一个项目造一份定期监督自动化回路 ·
 
 ## 3. 硬约束
 
+交付 4 件事时必须全部满足。任何一条违反 · 调用 AI 必须停下来重写设计 · 不可绕过。
+
+1. `project_id` 必须 kebab-case（`[a-z0-9-]+`）且单机唯一 —— 生成前必须查 `~/.claude/super-loop/state/` 不许撞名。
+2. 监督窗口 title 必须含 `[<project_id>]` 前缀（半角方括号 · 防多项目并发误认）。
+3. 状态文件路径、锁文件路径、prompt 路径、调度入口名都必须含 `<project_id>`。
+4. 生成的监督 prompt 内必须明确 single-turn exit 语义 —— 每次冷启动跑一轮就退 · 下轮由调度入口接力。
+5. 生成的监督 prompt 内必须含「禁止读取 / source / 打印 / 透传 .env、API key、token、secret」段。
+6. 生成的监督 prompt 内必须含「视觉复核 gate」段（默认开 · 由目标项目决定关）· 并指明截图证据走远端托管（默认 `secret-gist` · 调用 AI 可按项目改） · 禁止把本地路径当 GitHub 证据。
+7. 生成的监督 prompt 内必须续派给具体的 issue 闭环 skill。续派目标确定顺序：
+   - 调用 AI 在 `~/.claude/skills/` 里 grep `<project_id>-issue-execution-closeout` —— 找到就用。
+   - 找不到 → 必须由 user 显式指定通用兜底 skill（如 `lumothink-issue-execution-closeout` · 仅当 user 同意复用）。
+   - 仍找不到 → super-loop 报错退出 · 不可造没续派目标的监督回路。
+8. 生成的监督 prompt 内必须含「自动循环只有两个主状态：继续执行、ready for human final approval」段 · 禁止把 blocked / waiting / 待授权当停机态。
+9. super-loop 自身生成期也不读取 / source / 打印 / 透传任何 `.env` / token / secret。
+10. 交付完成后 super-loop 自身退出 · 不挂后台进程 · 不进自动化。
+11. 交付失败回滚硬规则：4 件事任何一件落地失败 · 已落盘部分（prompt 文件 / state 文件 / 调度条目 / 窗口 title 改动）必须主动清理 · 不留半成品。
+
 ## 4. 多项目并发隔离自检矩阵
+
+交付前你（调用 AI）必须脑跑下列 5 个真实场景 · 全过才能在 § 6 报告里写「自检 5/5 通过」。任何不过必须调整设计再交付。
+
+| # | 场景 | 期望行为 | 不通过征兆 |
+|---|---|---|---|
+| 1 | 项目 A 调度 fire 时项目 B 监督窗口正在跑 | A 的查找命令只能命中 `[<project_id_A>] Supervisor` · 绝不进 `[<project_id_B>] Supervisor` 窗口 | 用 `*Supervisor*` 通配 / 不带 project_id 前缀的 grep |
+| 2 | 项目 A 监督窗口被用户手动关闭 | A 下次 fire bootstrap 新窗口、改 title、不影响 B 窗口 | bootstrap 时改的是 frontmost 窗口（可能是 B 的） |
+| 3 | 项目 A 状态文件丢失（机器重启 / 清缓存） | A bootstrap 新状态文件 · 活字段重置 · B 状态文件不受影响 | 状态文件叫 `state.json` 而非 `<project_id>.json` |
+| 4 | 同项目 lockfile stale（前轮 supervisor 异常退出） | super-loop 自身不回收（监督 prompt 处理 stale lock） · 但 super-loop 生成的 lockfile 路径必须含 project_id · 避免误回收别项目锁 | lockfile 路径 `~/.claude/super-loop.lock` 不带 project_id |
+| 5 | 用户改了 `project_id` 重跑 super-loop | 视为新项目 · 不覆盖旧 state / 旧 prompt / 旧调度条目 · 在 § 6 报告里列出旧产物路径让用户决定清理 | super-loop 直接覆写旧路径 |
 
 ## 5. 内嵌通用监督 prompt 模板
 
