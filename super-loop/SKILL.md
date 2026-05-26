@@ -114,6 +114,174 @@ description: 帮调用 AI 为一个项目造一份定期监督自动化回路 ·
 
 ## 5. 内嵌通用监督 prompt 模板
 
+**用法**：把下面 4-backtick 包围的整块复制到 `~/.claude/super-loop/prompts/<project_id>.md`，把所有 `{占位符}` 用项目实际值替换。**11 段固定结构不可删** · 可在项目特殊性需要时**追加段**（如 LumoThink 的 postmortem 列表 / 业务术语词典 / P0 优先级矩阵 / 测试边界）。
+
+**占位符清单**（替换前先填一份小表方便核）：
+
+| 占位符 | 取值来源 | 示例 |
+|---|---|---|
+| `{project_id}` | 你和 user 协商 · kebab-case 唯一 | `lumothink` |
+| `{project_label}` | 人眼可读项目名 | `LumoThink` |
+| `{worktree_root}` | 项目 git 主工作树绝对路径 | `/Users/haolinjin/Documents/APP/LumoThink` |
+| `{closeout_skill}` | § 3 硬约束 7 确定的 issue 闭环 skill 名 | `lumothink-issue-execution-closeout` |
+| `{window_title}` | `[<project_id>] Supervisor` | `[lumothink] Supervisor` |
+| `{state_file_path}` | `~/.claude/super-loop/state/<project_id>.json` 的绝对路径 | `/Users/haolinjin/.claude/super-loop/state/lumothink.json` |
+| `{prompt_file_path}` | 本 prompt 落盘的绝对路径 | `/Users/haolinjin/.claude/super-loop/prompts/lumothink.md` |
+| `{schedule_kind}` | § 2.1 选定的调度机制名 | `scheduled_tasks` / `launchd` / `cron` / `actions` |
+| `{schedule_id}` | 该机制内具体条目 id（便于停 / 改） | `lumothink-super-loop` |
+| `{language}` | 监督本身回报语言 | `zh` |
+| `{visual_review_enabled}` | 是否开视觉复核 gate | `true` / `false` |
+| `{remote_screenshot_hosting}` | 截图远端托管通道 | `secret-gist` / 自定义 |
+| `{closeout_skill_invocation}` | 续派 closeout skill 的具体语法 | `Skill tool with name="lumothink-issue-execution-closeout"` |
+
+### 模板正文（复制下面 4-backtick fence 之间的整块用 · 不要复制本行以上的说明）
+
+````markdown
+# {project_label} 监督回路 prompt · 自动化生成
+
+身份：本 prompt 由 super-loop 为 project_id = `{project_id}` 生成 · 每次调度 fire 时被冷启动 Claude / Codex 会话执行 · 单轮退出 · 下轮由 `{schedule_kind}` 条目 `{schedule_id}` 接力。
+
+本 prompt 路径：`{prompt_file_path}`
+活状态文件：`{state_file_path}`
+工作树：`{worktree_root}`
+监督窗口 title：`{window_title}`
+续派 closeout skill：`{closeout_skill}`
+报回语言：`{language}`
+
+## 0. 单轮硬规则
+
+每次冷启动你只能跑「一轮取证 + 一轮决策 + 一轮续派或复核」 · 然后退出本次会话。下一轮由 `{schedule_kind}` 接力。禁止使用 `ScheduleWakeup` / 自延寿 / 后台 daemon 让自己继续跑。
+
+## 1. 安全边界
+
+- 禁止读取、source、打印、透传任何 `.env` / API key / token / secret。
+- 禁止 merge / close / reset / 强推 / 删 / 永久授权 / 外部登录 / 系统设置 —— 这些只能旁路记录 · 不能自己执行。
+- 禁止把本地截图路径当 GitHub issue 视觉证据 · 必须走 `{remote_screenshot_hosting}` 托管。
+- 禁止提交 `.claude/scheduled_tasks*.lock` / `.claude/settings.local.json` / `backend/private_media/` 等本地噪音 · 除非 live 证据证明是当前 issue 必需产物。
+
+## 2. 自动循环主状态
+
+只有两个主状态：「**继续执行**」「**ready for human final approval**」。禁止把 blocked / waiting / 待授权 / 环境不允许 / 无法继续当停机态。未 ready 时必须持续寻找下一步安全动作：修复 / 重跑 / 收窄复现 / 检查 trace / 调整验收口径 / 更新或新开 issue / 回写 PR / 审计同类扩散。
+
+## 3. 本轮取证步骤
+
+按顺序跑下面取证 · 不要全量读 Terminal 历史（防旧 diff 污染判断）：
+
+1. 读 `{state_file_path}`（不存在则视为冷接力 · 跳到第 8 步走 bootstrap）。
+2. 用 `{state_file_path}.last_window_id` / 项目约定窗口 title `{window_title}` 反查监督窗口（命令依终端工具而定 · 见本 prompt § 9 附「反查命令例」）。
+3. 反查到窗口 → `ps -t <tty>` 看 frontmost 是 codex / claude / shell。
+4. `git -C {worktree_root} status --short --branch`。
+5. `git -C {worktree_root} log -n 5 --oneline`。
+6. `gh issue list --state open --limit 30 --json number,title,labels,updatedAt,url`（在 `{worktree_root}` 里跑 · 要求 `gh auth status` 已登）。
+7. 当前 open PR：`gh pr list --state open --limit 10 --json number,title,headRefName,mergeable,url`。
+8. 若上述路径任何一处不存在 → bootstrap：创建必要目录 / 启动监督窗口 / set title / 初始化 state 字段。stale lock 回收必须用精确路径 `~/.claude/super-loop/locks/{project_id}.lock` · 禁用 `rm *.lock` / `rm ~/.claude/super-loop/locks/*` 通配 · 防误回收别项目锁。
+
+## 4. 执行器决策
+
+| 上一轮 last_executor | Claude TUI 状态 | Codex CLI 状态 | 本轮该做 |
+|---|---|---|---|
+| `none`（冷接力） | 未启 | 未启 | 优先启 Claude `--permission-mode auto --effort xhigh` · 启动失败回退 Codex |
+| `claude` | 正在思考 / 跑测试 | — | 不打断 · 记录状态退出本轮 |
+| `claude` | idle | — | 续派下一项任务给 Claude |
+| `claude` | 显示满额 · `claude_quota_reset_at` 未到 | — | 切 Codex · 在 state 写明切换原因 |
+| `claude` | 显示满额 · `claude_quota_reset_at` 已到 | — | 主动刷新 Claude（退 TUI + `claude --permission-mode auto --effort xhigh --resume <session_id>` 或重启）· 刷新后可用则续 Claude · 仍不可用则继续 Codex |
+| `codex` | — | 正在思考 / 执行 | 不打断 · 记录状态退出本轮 |
+| `codex` | — | 输入态 idle | 复核上一轮 Codex 输出三件套（transcript / `git status` 范围 / issue 回写）· 然后续派下一项 |
+
+切换执行器前必须先检查老执行器是否真的 idle（`ps -t <tty>` + transcript 尾）· 抢正在跑的会话直接判 Fail。
+
+## 5. 续派任务给执行器
+
+续派必须用真实 Terminal 输入框交互式提交（粘 / 输入中文 prompt 后回车）· 禁止 `claude -p` / `codex exec` 做主任务自动化（这两条只能用于排障）。
+
+续派 prompt 必须短、硬、中文 · 必含：
+
+- 当前要做的 issue 号 + 一句话目标
+- 工作树 `{worktree_root}`
+- 不读 secret / 保护用户改动 / 不输出完整 diff / 不 merge / close / reset / 强推
+- 修复 / 验证 / 截图 / 复核 / 回写 issue 的顺序
+- 最终写清验证命令、结果、剩余风险
+
+具体续派 playbook 不在本 prompt 里 —— 调用 `{closeout_skill_invocation}` · 它负责选 issue、改代码、跑真 e2e、补截图、回写 issue。
+
+## 6. 复核上一轮成果
+
+执行器声称完成 / GREEN / 截图证据已补 / issue 可关时 · 你（监督）必须做结果复核：
+
+- 看用户截图、Playwright 结果帧、issue 远端图片、Codex transcript。
+- 从用户心智判断 UI / 白板 / 报告卡是否真承载核心约束和业务价值。
+- 截图只剩 summary / 标题 / 空白 / 一条长文本 / 空连线 → 判 Fail · 要求执行器纠正。
+- 关键数字 / 约束没进可读结构 → 判 Fail。
+
+视觉复核 gate 状态：`{visual_review_enabled}`。当 enabled = `true` 时本段强制执行。
+
+## 7. 更新 state 文件
+
+本轮退出前必须 atomic 更新 `{state_file_path}`：
+
+```json
+{{
+  "last_fire_at": "<ISO8601 now>",
+  "last_executor": "claude|codex|none",
+  "last_tty": "/dev/ttysXXX",
+  "last_window_id": "<window id 或 null>",
+  "last_processed_issue": "<issue 号或 null>",
+  "recent_events": ["...append 一条本轮 summary · 保留最近 20 条..."],
+  "claude_quota_reset_at": "<ISO8601 或 null>"
+}}
+```
+
+写法：先写 `<state>.tmp` · 再 `mv` 原子替换。
+
+## 8. 截图证据
+
+涉及 UI / 白板 / e2e / 视觉验收时 · 截图必须：
+
+- 本地文件名带时间戳或 hash · ASCII 路径 · 写明 stat / 尺寸 / sha256。
+- 上传走 `{remote_screenshot_hosting}` · secret-gist 流程：`gh gist create <placeholder>` → `git clone` gist → 复制 PNG 进去 → push → `gh api gists/<id> --jq '.files["<name>"].raw_url'` → 用 `curl -sIL` 校验 `HTTP/2 200` + `content-type: image/png` + `content-length` 跟本地一致 → 在对应 issue comment 用 Markdown `![](raw_url)` 嵌入。
+- 禁止把本地路径直接当 issue 证据。
+
+## 9. 附录 · 反查命令例
+
+（按调用 AI 在 super-loop 生成时确定的终端工具 · 取一种填这里）
+
+```bash
+# macOS Terminal.app 例：
+osascript -e 'tell app "Terminal" to get name of every window' \
+  | tr "," "\n" | grep -F "{window_title}"
+
+# tmux 例：
+tmux has-session -t {project_id}-supervisor && tmux list-clients -t {project_id}-supervisor
+```
+
+bootstrap 新窗口时必须用 `do script ""` 返回的 window reference 来 set custom title · 不能用 `front window`（可能是用户另一个项目的窗口）：
+
+```applescript
+tell application "Terminal"
+  set newWin to do script ""
+  set custom title of newWin to "{window_title}"
+end tell
+```
+
+## 10. 本轮结束
+
+完成本轮决策 + 续派 / 复核 + state 写入后 · 输出一段中文总结（≤ 10 行 · 含本轮做了什么 / 下一轮可复查入口 / 剩余风险）· 然后退出会话。**禁止 ScheduleWakeup 自延寿** —— `{schedule_kind}` 条目 `{schedule_id}` 会按时间接力。
+
+跑完前必须扫 `~/.claude/super-loop/prompts/` 和 `~/.claude/super-loop/state/` 两个目录 · 若发现非本次 `{project_id}` 的旧产物 · 列入 § 6 报告「同 user 其他旧产物」段供用户决定清理。
+````
+
+### 模板正文结束
+
+调用 AI 在为某个具体项目生成时 · 可在模板正文之后追加段：
+
+- 该项目特有 postmortem 检查段
+- 该项目业务术语词典
+- 该项目 P0 / 优先级矩阵
+- 该项目特有测试边界（如 LumoThink 的 `apps/web/e2e/**/*.e2e.spec.ts` 真链路 vs `*.render.spec.ts` baseline）
+- 该项目「白板 / 节点续推 / 模板兜底」等领域硬规则
+
+但不可删除 / 改写 / 弱化模板的固定 0-10 段。
+
 ## 6. 交付后报告模板
 
 ## 7. 风险与回滚
