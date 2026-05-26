@@ -157,7 +157,7 @@ description: 帮调用 AI 为一个项目造一份定期监督自动化回路 ·
 - 禁止读取、source、打印、透传任何 `.env` / API key / token / secret。
 - 禁止 merge / close / reset / 强推 / 删 / 永久授权 / 外部登录 / 系统设置 —— 这些只能旁路记录 · 不能自己执行。
 - 禁止把本地截图路径当 GitHub issue 视觉证据 · 必须走 `{remote_screenshot_hosting}` 托管。
-- 禁止提交 `.claude/scheduled_tasks*.lock` / `.claude/settings.local.json` / `backend/private_media/` 等本地噪音 · 除非 live 证据证明是当前 issue 必需产物。
+- 禁止提交 `.claude/scheduled_tasks*.lock` / `.claude/settings.local.json` / 项目特异的本地媒体或临时目录等本地噪音 · 除非 live 证据证明是当前 issue 必需产物。
 
 ## 2. 自动循环主状态
 
