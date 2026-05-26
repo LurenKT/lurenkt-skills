@@ -7,9 +7,79 @@ description: 帮调用 AI 为一个项目造一份定期监督自动化回路 ·
 
 ## 0. 这是什么 skill · 形态
 
+**形态**：meta-skill · 教调用它的 AI（Claude Code / Codex CLI / 其他产品）怎么为一个项目造监督自动化 · 不是「造好的自动化本身」。家族类比：`anthropic-skills:skill-creator` · `superpowers:writing-plans`。
+
+**用法**：用户在某个项目根目录调 `/super-loop`，调用 AI 跑这份 skill，完成时该项目已经具备一份会按调度定时跑的「监督回路」，回路自身续派给项目的 issue 闭环 skill。
+
+**单轮区分**（不要混）：
+- super-loop 自身：「跑一次就退」的 setup 工具。
+- super-loop 生成的监督 prompt：「每次调度 fire 一次就退、下次由调度入口接力」的运行体。
+
+**不做事项见 § 8** · 一定先扫一眼。
+
 ## 1. 你（调用 AI）要交付的 4 件事
 
+跑完 super-loop 必须为目标项目交付这 4 件事。**目标层定 · 手段由你（调用 AI）看自己手里有什么工具自决**。
+
+### 1.1 per-project 监督 prompt（占位符全实化）
+
+- 把本 SKILL.md § 5 的「通用监督 prompt 模板」复制出来，把所有 `{占位符}` 用项目实际值替换。
+- 落盘到 `~/.claude/super-loop/prompts/<project_id>.md`（或调用 AI 在自己产品里习惯放 prompt 的位置 · 但路径必须含 `<project_id>`）。
+- 内容必须自洽 —— prompt 自带 `project_id` 等所有身份字段 · 不在运行时查外部 profile 文件。
+- 多语言：默认中文 · 若目标项目 README / CONTRIBUTING 主语言不是中文，改对应语言。
+
+### 1.2 定期触发入口
+
+- 目标：让 § 1.1 的 prompt 按固定频率（默认 10 分钟一轮）自动起一次冷会话执行。
+- 调用 AI 必须在自己环境里挑一个调度机制实现 —— 见 § 2。
+- 调用 AI 必须在交付报告（§ 6）里写清挑了哪个机制、入口在哪、频率多少、怎么停。
+
+### 1.3 项目级 Terminal 隔离约定
+
+- 强制：监督窗口 title = `[<project_id>] Supervisor`（半角方括号 + 项目 id + 空格 + Supervisor）。
+- 调用 AI 必须在自己环境里挑一个终端管理工具实现 —— 见 § 2。
+- 交付时必须验证按命名约定可被反查（grep custom title / `tmux has-session` 等 · 反查命令写进交付报告）。
+
+### 1.4 per-project 活状态记录
+
+- 路径：`~/.claude/super-loop/state/<project_id>.json`（路径必须含 `<project_id>` · 禁止用其他名字）。
+- super-loop 本身只在首次为该 `project_id` 创建该文件时初始化它，之后永不写。
+- 监督 prompt 每轮跑时读 + 写这份记录。
+- 初始化字段（super-loop 写一次）：`project_id` / `project_label` / `created_at` / `closeout_skill` / `window_title` / `schedule_kind` / `schedule_id` / `worktree_root` / `language`。
+- 运行时字段（监督 prompt 维护 · super-loop 不碰）：`last_fire_at` / `last_executor` / `last_tty` / `last_window_id` / `last_processed_issue` / `recent_events[]` / `claude_quota_reset_at`。
+
 ## 2. 你（调用 AI）先自检环境
+
+开干前先列「我（调用 AI）手里有哪些可用工具」 · 把列表写进交付报告 · 然后从每类里挑一个用。
+
+### 2.1 调度机制候选
+
+| 候选 | 检测命令 | 落地命令例 |
+|---|---|---|
+| Claude Code `scheduled_tasks` MCP | 调用 AI 自检工具列表里有无 `mcp__scheduled-tasks__create_scheduled_task` | 直接调该 MCP 工具 |
+| macOS launchd | `command -v launchctl` | 写 `~/Library/LaunchAgents/lurenkt.super-loop.<project_id>.plist` + `launchctl load` |
+| cron | `command -v crontab && crontab -l` | `(crontab -l; echo "*/10 * * * * <cmd>") \| crontab -` |
+| GitHub Actions schedule | repo 在 GitHub + 有写权限 | 写 `.github/workflows/super-loop-<project_id>.yml` 含 `on.schedule.cron` |
+| Codex CLI 自有 scheduler | `codex --help` 查是否有 schedule 命令 | 按 Codex 文档 |
+
+### 2.2 终端隔离工具候选
+
+| 候选 | 检测 | 设 title 命令例 |
+|---|---|---|
+| macOS Terminal.app | `osascript -e 'tell app "System Events" to exists process "Terminal"'` | `osascript -e 'tell app "Terminal" to set custom title of front window to "[<project_id>] Supervisor"'` |
+| iTerm2 | `osascript -e 'tell app "System Events" to exists process "iTerm2"'` | `printf '\033]0;[<project_id>] Supervisor\007'`（iTerm 内执行）+ AppleScript 验证 |
+| tmux | `command -v tmux` | `tmux new-session -d -s <project_id>-supervisor` + `tmux rename-window <project_id>-Supervisor` |
+| kitty | `command -v kitty` + `KITTY_LISTEN_ON` 已设 | `kitty @ set-window-title "[<project_id>] Supervisor"` |
+
+### 2.3 反查窗口命中工具
+
+| 候选 | 反查命令例 |
+|---|---|
+| macOS Terminal.app | `osascript -e 'tell app "Terminal" to get name of every window'` \| `grep "[<project_id>] Supervisor"` |
+| tmux | `tmux has-session -t <project_id>-supervisor` |
+| iTerm2 | `osascript -e 'tell app "iTerm2" to get name of every window'` |
+
+**报告写法**：在交付报告（§ 6）「调用 AI 自检环境」段，逐项列「检测命令 / 检测结果 / 最终选用」 · 不要默不作声地选。
 
 ## 3. 硬约束
 
